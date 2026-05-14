@@ -257,6 +257,10 @@
       gap: 14px;
     }
 
+    .upload-stack.hidden {
+      display: none;
+    }
+
     .upload-icon {
       width: 82px;
       height: 82px;
@@ -298,6 +302,89 @@
     }
 
     .file-input { display: none; }
+
+    .drop-preview {
+      width: 100%;
+      display: none;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      align-items: stretch;
+    }
+
+    .drop-preview.show {
+      display: grid;
+    }
+
+    .preview-toolbar {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 0 4px;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .preview-card {
+      padding: 12px;
+      display: grid;
+      gap: 10px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      box-shadow: 0 10px 28px rgba(20, 32, 51, 0.08);
+    }
+
+    .preview-card img {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: contain;
+      background: #f3f7fc;
+      border: 1px solid #edf2f7;
+      border-radius: var(--radius);
+    }
+
+    .preview-name {
+      margin: 0;
+      color: #1d2939;
+      font-weight: 800;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .preview-size {
+      display: grid;
+      gap: 3px;
+      color: #1d2939;
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .preview-size span {
+      font-weight: 800;
+    }
+
+    .preview-actions {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .preview-actions .primary-btn,
+    .preview-actions .danger-btn {
+      min-height: 38px;
+      padding: 0 12px;
+    }
+
+    .preview-actions .primary-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      box-shadow: none;
+    }
 
     .results {
       display: none;
@@ -694,6 +781,16 @@
         grid-column: 1 / -1;
         justify-content: flex-end;
       }
+      .preview-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+      }
+      .preview-toolbar .secondary-btn {
+        width: 100%;
+      }
+      .preview-actions {
+        grid-template-columns: 1fr 44px;
+      }
       .summary, .footer-bottom {
         align-items: flex-start;
         flex-direction: column;
@@ -746,12 +843,13 @@
           </div>
 
           <div class="drop-zone" id="dropZone">
-            <div class="upload-stack">
+            <div class="upload-stack" id="uploadStack">
               <div class="upload-icon">UP</div>
               <p class="drop-title">Drop images here to start compressing</p>
               <button class="primary-btn" id="selectBtn" type="button">Select Image</button>
               <span class="safe-note">Your files are processed in this browser</span>
             </div>
+            <div class="drop-preview" id="dropPreview"></div>
             <input class="file-input" id="fileInput" type="file" accept="image/jpeg,image/jpg" multiple>
           </div>
 
@@ -914,6 +1012,8 @@
     const selectBtn = document.getElementById("selectBtn");
     const addMoreBtn = document.getElementById("addMoreBtn");
     const dropZone = document.getElementById("dropZone");
+    const uploadStack = document.getElementById("uploadStack");
+    const dropPreview = document.getElementById("dropPreview");
     const results = document.getElementById("results");
     const fileTable = document.getElementById("fileTable");
     const fileCount = document.getElementById("fileCount");
@@ -927,13 +1027,20 @@
     const toast = document.getElementById("toast");
 
     const state = { files: [] };
+    let autoCompressNextAdd = false;
 
     qualityRange.addEventListener("input", () => {
       qualityLabel.textContent = qualityRange.value + "%";
     });
 
-    selectBtn.addEventListener("click", () => fileInput.click());
-    addMoreBtn.addEventListener("click", () => fileInput.click());
+    selectBtn.addEventListener("click", () => {
+      autoCompressNextAdd = false;
+      fileInput.click();
+    });
+    addMoreBtn.addEventListener("click", () => {
+      autoCompressNextAdd = true;
+      fileInput.click();
+    });
 
     fileInput.addEventListener("change", event => {
       addFiles(event.target.files);
@@ -963,16 +1070,21 @@
         showToast("Please select at least one JPEG image first.", "warning");
         return;
       }
+      await compressItems(state.files);
+    });
+
+    async function compressItems(items) {
+      if (!items.length) return;
       compressBtn.disabled = true;
       compressBtn.textContent = "Compressing...";
-      for (const item of state.files) {
+      for (const item of items) {
         await compressItem(item);
         renderFiles();
       }
       compressBtn.disabled = false;
       compressBtn.textContent = "Compress";
       showToast("Compression completed.", "success");
-    });
+    }
 
     clearBtn.addEventListener("click", () => {
       state.files.forEach(item => {
@@ -1001,13 +1113,14 @@
       });
     });
 
-    function addFiles(fileList) {
+    async function addFiles(fileList) {
       const incoming = Array.from(fileList || []);
       const jpegFiles = incoming.filter(file => /image\/jpe?g/i.test(file.type) || /\.(jpe?g)$/i.test(file.name));
       const rejected = incoming.length - jpegFiles.length;
+      const addedItems = [];
 
       jpegFiles.forEach(file => {
-        state.files.push({
+        const item = {
           id: makeId(),
           file,
           name: file.name,
@@ -1019,22 +1132,61 @@
           outputUrl: null,
           outputSize: null,
           quality: null
-        });
+        };
+        state.files.push(item);
+        addedItems.push(item);
       });
 
       renderFiles();
       if (jpegFiles.length) showToast(jpegFiles.length + " JPEG file" + (jpegFiles.length > 1 ? "s" : "") + " added.", "success");
       if (rejected) showToast(rejected + " non-JPEG file" + (rejected > 1 ? "s were" : " was") + " skipped.", "warning");
+
+      if (autoCompressNextAdd && addedItems.length) {
+        autoCompressNextAdd = false;
+        await compressItems(addedItems);
+      } else {
+        autoCompressNextAdd = false;
+      }
     }
 
     function renderFiles() {
-      results.classList.toggle("show", state.files.length > 0);
+      uploadStack.classList.toggle("hidden", state.files.length > 0);
+      dropPreview.classList.toggle("show", state.files.length > 0);
+      results.classList.remove("show");
       fileCount.textContent = state.files.length
         ? state.files.length + " file" + (state.files.length > 1 ? "s" : "") + " selected"
         : "No files selected";
 
+      dropPreview.innerHTML = "";
       fileTable.innerHTML = "";
+      if (state.files.length) {
+        const toolbar = document.createElement("div");
+        toolbar.className = "preview-toolbar";
+        toolbar.innerHTML = `
+          <span>${state.files.length} image${state.files.length > 1 ? "s" : ""} selected</span>
+          <button class="secondary-btn" id="previewAddMore" type="button">Add More</button>
+        `;
+        dropPreview.appendChild(toolbar);
+      }
+
       state.files.forEach(item => {
+        const previewCard = document.createElement("article");
+        previewCard.className = "preview-card";
+        previewCard.innerHTML = `
+          <img src="${item.previewUrl}" alt="${escapeHtml(item.name)}">
+          <p class="preview-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</p>
+          <div class="preview-size">
+            <span>Original size: ${formatBytes(item.originalSize)}</span>
+            <span>Compressed size: ${item.outputSize ? formatBytes(item.outputSize) : "Not compressed yet"}</span>
+            <span>Status: ${item.status}</span>
+          </div>
+          <div class="preview-actions">
+            <button class="primary-btn" type="button" data-action="download" data-id="${item.id}" ${item.outputUrl ? "" : "disabled"}>${item.outputUrl ? "Download" : "Compress First"}</button>
+            <button class="danger-btn" type="button" data-action="remove" data-id="${item.id}">X</button>
+          </div>
+        `;
+        dropPreview.appendChild(previewCard);
+
         const card = document.createElement("article");
         card.className = "file-card";
         card.innerHTML = `
@@ -1058,7 +1210,13 @@
       });
     }
 
-    fileTable.addEventListener("click", event => {
+    function handleFileAction(event) {
+      const anyButton = event.target.closest("button");
+      if (anyButton && anyButton.id === "previewAddMore") {
+        autoCompressNextAdd = true;
+        fileInput.click();
+        return;
+      }
       const button = event.target.closest("button[data-action]");
       if (!button) return;
       const item = state.files.find(file => file.id === button.dataset.id);
@@ -1072,7 +1230,10 @@
         }
         downloadItem(item);
       }
-    });
+    }
+
+    fileTable.addEventListener("click", handleFileAction);
+    dropPreview.addEventListener("click", handleFileAction);
 
     function removeItem(id) {
       const index = state.files.findIndex(item => item.id === id);
